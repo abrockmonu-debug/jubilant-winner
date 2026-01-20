@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Drop Merge Evolution</title>
+    <style>
+        body {
+            margin: 0;
+            background-color: #0f172a;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            overflow: hidden;
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            color: #f8fafc;
+        }
+        .game-container { position: relative; }
+        canvas {
+            background-color: #1e293b;
+            border: 4px solid #334155;
+            border-radius: 12px;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.6);
+            cursor: crosshair;
+            touch-action: none;
+        }
+        /* UI Overlay Styles */
+        #ui-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: rgba(15, 23, 42, 0.85);
+            border-radius: 12px;
+            z-index: 10;
+        }
+        .stats {
+            position: absolute;
+            top: -60px;
+            width: 100%;
+            display: flex;
+            justify-content: space-between;
+            font-weight: bold;
+        }
+        .btn {
+            background: #38bdf8;
+            color: #0f172a;
+            border: none;
+            padding: 15px 40px;
+            font-size: 20px;
+            font-weight: bold;
+            border-radius: 50px;
+            cursor: pointer;
+            transition: transform 0.2s, background 0.2s;
+            box-shadow: 0 4px 15px rgba(56, 189, 248, 0.4);
+            margin-top: 20px;
+        }
+        .btn:hover {
+            transform: scale(1.05);
+            background: #7dd3fc;
+        }
+        h1 { margin: 0; font-size: 42px; color: #38bdf8; text-shadow: 0 0 20px rgba(56, 189, 248, 0.5); }
+        .high-score-text { margin-top: 10px; color: #94a3b8; }
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+    <div class="game-container">
+        <div class="stats">
+            <div>Score: <span id="score">0</span></div>
+            <div>Best: <span id="bestScore">0</span></div>
+        </div>
+
+        <canvas id="gameCanvas"></canvas>
+
+        <div id="ui-overlay">
+            <h1 id="menu-title">DROP MERGE</h1>
+            <p class="high-score-text">Global Record: <span id="record-val">0</span></p>
+            <button class="btn" id="start-btn">PLAY</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const bestEl = document.getElementById('bestScore');
+        const overlay = document.getElementById('ui-overlay');
+        const startBtn = document.getElementById('start-btn');
+        const menuTitle = document.getElementById('menu-title');
+        const recordVal = document.getElementById('record-val');
+
+        canvas.width = 380;
+        canvas.height = 580;
+
+        let gameState = 'MENU'; // MENU, PLAYING, GAMEOVER
+        let score = 0;
+        let highscore = localStorage.getItem('mergeHighscore') || 0;
+        
+        const GRAVITY = 0.8;
+        const FRICTION = 0.92;
+        let circles = [];
+        let particles = [];
+        let nextLvl = 0;
+
+        const COLORS = [
+            "#ef4444", "#f97316", "#f59e0b", "#10b981", 
+            "#06b6d4", "#3b82f6", "#6366f1", "#8b5cf6", 
+            "#d946ef", "#f43f5e", "#71717a", "#ffffff"
+        ];
+
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x; this.y = y; this.color = color;
+                this.vx = (Math.random() - 0.5) * 10;
+                this.vy = (Math.random() - 0.5) * 10;
+                this.life = 1.0;
+            }
+            draw() {
+                ctx.globalAlpha = this.life;
+                ctx.fillStyle = this.color;
+                ctx.beginPath(); ctx.arc(this.x, this.y, 2, 0, Math.PI*2); ctx.fill();
+                ctx.globalAlpha = 1;
+            }
+        }
+
+        class Circle {
+            constructor(x, y, level, isPreview = false) {
+                this.x = x;
+                this.y = y;
+                this.level = level;
+                this.value = Math.pow(2, level + 1);
+                this.radius = 18 + (level * 6);
+                this.color = COLORS[level % COLORS.length];
+                this.vx = 0;
+                this.vy = 0;
+                this.isPreview = isPreview;
+                this.scale = 1.0;
+            }
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.scale(this.scale, this.scale);
+                ctx.beginPath();
+                ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                ctx.strokeStyle = "white";
+                ctx.lineWidth = 3;
+                ctx.stroke();
+                ctx.fillStyle = "white";
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+                let fontSize = this.radius * 0.7;
+                if(this.value >= 100) fontSize = this.radius * 0.5;
+                if(this.value >= 1000) fontSize = this.radius * 0.4;
+                ctx.font = `bold ${fontSize}px Arial`;
+                ctx.fillText(this.value, 0, 0);
+                ctx.restore();
+                if (this.scale > 1.0) this.scale -= 0.05;
+            }
+            update() {
+                if (this.isPreview) return;
+                this.vy += GRAVITY;
+                this.x += this.vx;
+                this.y += this.vy;
+                if (this.x + this.radius > canvas.width) { this.x = canvas.width - this.radius; this.vx *= -0.5; }
+                if (this.x - this.radius < 0) { this.x = this.radius; this.vx *= -0.5; }
+                if (this.y + this.radius > canvas.height) { 
+                    this.y = canvas.height - this.radius; 
+                    this.vy *= -0.2; 
+                    this.vx *= FRICTION; 
+                }
+            }
+        }
+
+        let preview = new Circle(canvas.width / 2, 40, 0, true);
+
+        function resetGame() {
+            score = 0;
+            scoreEl.innerText = score;
+            circles = [];
+            particles = [];
+            nextLvl = 0;
+            gameState = 'PLAYING';
+            overlay.classList.add('hidden');
+        }
+
+        function gameOver() {
+            gameState = 'GAMEOVER';
+            menuTitle.innerText = "GAME OVER";
+            startBtn.innerText = "TRY AGAIN";
+            overlay.classList.remove('hidden');
+        }
+
+        function checkCollisions() {
+            for (let i = 0; i < circles.length; i++) {
+                // Check game over (stuck above line)
+                if (circles[i].y - circles[i].radius < 85 && Math.abs(circles[i].vy) < 0.2 && !circles[i].isPreview) {
+                    gameOver();
+                }
+
+                for (let j = i + 1; j < circles.length; j++) {
+                    let a = circles[i], b = circles[j];
+                    let dx = b.x - a.x, dy = b.y - a.y;
+                    let dist = Math.sqrt(dx*dx + dy*dy);
+                    let min = a.radius + b.radius;
+                    if (dist < min) {
+                        if (a.level === b.level) {
+                            const mx = (a.x + b.x)/2, my = (a.y + b.y)/2;
+                            score += a.value * 2;
+                            scoreEl.innerText = score;
+                            if(score > highscore) {
+                                highscore = score;
+                                bestEl.innerText = highscore;
+                                recordVal.innerText = highscore;
+                                localStorage.setItem('mergeHighscore', highscore);
+                            }
+                            for(let p=0; p<12; p++) particles.push(new Particle(mx, my, a.color));
+                            circles.splice(j, 1); circles.splice(i, 1);
+                            let merged = new Circle(mx, my, a.level + 1);
+                            merged.scale = 1.4;
+                            circles.push(merged);
+                            return;
+                        }
+                        let angle = Math.atan2(dy, dx);
+                        let overlap = min - dist;
+                        a.x -= Math.cos(angle) * overlap/2;
+                        a.y -= Math.sin(angle) * overlap/2;
+                        b.x += Math.cos(angle) * overlap/2;
+                        b.y += Math.sin(angle) * overlap/2;
+                    }
+                }
+            }
+        }
+
+        function handleInput(ex) {
+            if (gameState !== 'PLAYING') return;
+            const rect = canvas.getBoundingClientRect();
+            let mx = (ex - rect.left) * (canvas.width / rect.width);
+            preview.x = Math.max(preview.radius, Math.min(canvas.width - preview.radius, mx));
+        }
+
+        function drop() {
+            if (gameState !== 'PLAYING') return;
+            circles.push(new Circle(preview.x, preview.y, nextLvl));
+            nextLvl = Math.floor(Math.random() * 4);
+            preview = new Circle(preview.x, 40, nextLvl, true);
+        }
+
+        canvas.addEventListener('mousemove', e => handleInput(e.clientX));
+        canvas.addEventListener('mousedown', drop);
+        canvas.addEventListener('touchstart', e => { 
+            handleInput(e.touches[0].clientX); 
+            if(gameState === 'PLAYING') drop(); 
+            e.preventDefault(); 
+        }, {passive:false});
+
+        startBtn.addEventListener('click', resetGame);
+
+        function loop() {
+            ctx.clearRect(0,0,canvas.width, canvas.height);
+            
+            // Drop line
+            ctx.strokeStyle = "rgba(56, 189, 248, 0.2)";
+            ctx.setLineDash([5, 5]);
+            ctx.beginPath(); ctx.moveTo(0, 85); ctx.lineTo(canvas.width, 85); ctx.stroke();
+            ctx.setLineDash([]);
+
+            if (gameState === 'PLAYING' || gameState === 'GAMEOVER') {
+                if(gameState === 'PLAYING') preview.draw();
+                circles.forEach(c => { c.update(); c.draw(); });
+                particles.forEach(p => { 
+                    p.vx *= 0.95; p.vy *= 0.95; p.x += p.vx; p.y += p.vy; p.life -= 0.02;
+                    p.draw();
+                });
+                particles = particles.filter(p => p.life > 0);
+                if(gameState === 'PLAYING') checkCollisions();
+            }
+            
+            requestAnimationFrame(loop);
+        }
+
+        // Initialize display
+        bestEl.innerText = highscore;
+        recordVal.innerText = highscore;
+        loop();
+    </script>
+</body>
+</html>
